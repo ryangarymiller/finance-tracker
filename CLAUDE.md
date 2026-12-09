@@ -46,7 +46,7 @@ Commands (run from `server/`): `python3 -m fintrack serve | sync | backfill | ge
 |---|---|
 | Supabase project | Create a free project at supabase.com. Then **Project Settings -> API**: paste the **Project URL** and the **anon / publishable key** (NOT service_role). Also: Authentication -> turn **off** "Allow new users to sign up". Authentication -> Users -> Add user -> Create new user (email + password, tick **Auto Confirm User**); ask for that email and password. |
 | Run the migration | Either they paste `supabase/migrations/20250101000000_finance_tracker.sql` into the Supabase **SQL Editor** and press Run, or (if they have the Postgres connection string from Project Settings -> Database) you run it with `psql`. |
-| Plaid keys | plaid.com dashboard -> Developers -> Keys: `client_id` and the secret for the environment they want. Start with **sandbox** (fake banks). Production needs Plaid approval. |
+| Plaid keys | plaid.com dashboard -> Developers -> Keys: `client_id` and the secret for the environment they want. Start with **sandbox** (fake banks). Production (real banks) needs Plaid approval but not a paid plan: Plaid's free Trial plan covers up to 10 connected institutions (README, "What Plaid costs"). |
 | Optional: receipt reading | Either an Anthropic API key (console.anthropic.com), or they install Claude Code on this machine and log in (`claude`). |
 | Optional: Gmail receipts | Their own Google Cloud OAuth "Desktop app" client (README section "Scan Gmail for receipt emails"), then they approve the sign-in in their browser. |
 | Optional: Tailscale | Install Tailscale on this machine and their phone, sign in to the same tailnet, enable MagicDNS + HTTPS certificates in the admin console. |

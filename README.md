@@ -60,7 +60,8 @@ Plaid keys, signing in). Prefer to do it yourself? Follow Setup below.
 
 - A free [Supabase](https://supabase.com) project (Postgres 15 or newer, which is the default)
 - A [Plaid](https://dashboard.plaid.com/signup) account (the free Sandbox works for trying it out;
-  real banks need Plaid's Production access)
+  real banks need Production access, which is free on Plaid's Trial plan for up to 10 connected
+  institutions: see [What Plaid costs](#what-plaid-costs))
 - Node.js 20 or newer (to build the web app)
 - Python 3.10 or newer on Linux or macOS, plus the one dependency in `server/requirements.txt`
 
@@ -88,6 +89,24 @@ for the environment you want:
 - **Production**: real banks. Requires Plaid to approve your account. Banks that use OAuth
   also need an HTTPS redirect URI registered under **Developers -> API -> Allowed redirect URIs**
   (use `https://YOUR-HOST/plaid-oauth`) and `PLAID_REDIRECT_URI` set to the same value.
+
+#### What Plaid costs
+
+You do not need a paid Plaid plan to use real banks for personal use.
+
+- **Trial plan (free)**: real bank data in Production, capped at **10 connected institutions**
+  (Plaid calls each one an "Item"; one bank login with several accounts is one Item). Enough
+  for most households.
+- **Pay-as-you-go** (no monthly minimum): needed for an 11th institution. The products this app
+  uses (Transactions, Liabilities, Investments) are then billed as a monthly fee per connected
+  institution, including the ones you already connected. Plaid shows the rates when you request
+  the plan; they are not published.
+- Removing an institution in **Accounts** removes the Item at Plaid too, so it stops counting.
+
+Plaid changes its plans from time to time: check
+[Plaid's billing docs](https://plaid.com/docs/account/billing/) and the plan page in your
+dashboard for what applies to your account. To avoid Plaid entirely, add accounts by hand and
+use CSV import.
 
 ### 3. Configure
 
