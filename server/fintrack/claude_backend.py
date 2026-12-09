@@ -34,7 +34,7 @@ from typing import Any, Protocol
 log = logging.getLogger("fintrack.claude")
 
 API_URL = "https://api.anthropic.com/v1/messages"
-API_VERSION = "2026-10-21"
+API_VERSION = "2023-06-01"
 API_DEFAULT_MODEL = "claude-haiku-5-5"
 CLI_DEFAULT_MODEL = "haiku"          # an alias the CLI resolves itself
 API_TIMEOUT_S = 90
