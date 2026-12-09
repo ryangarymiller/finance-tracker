@@ -1,0 +1,4 @@
+# Everything except token encryption uses only the Python standard library.
+cryptography>=41
+# Python's zoneinfo needs a system tz database; minimal images may lack one.
+tzdata

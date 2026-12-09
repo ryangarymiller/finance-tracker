@@ -1,0 +1,72 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #1c1f24;
+  --color-muted: #5f6672;
+  --color-line: #dde1e6;
+  --color-paper: #f6f7f9;
+  --color-card: #ffffff;
+  --color-accent: #2f6f5e;
+  --color-accent-soft: #e3f0ec;
+  --color-danger: #b23a3a;
+}
+
+/* Theme: public/theme-init.js (before first paint) and src/theme.ts set
+   data-mode="light|dark" (System resolves to one of them) and data-accent on <html>. */
+@custom-variant dark (&:where([data-mode="dark"], [data-mode="dark"] *));
+
+:root { color-scheme: light; }
+:root[data-mode="dark"] {
+  color-scheme: dark;
+  --color-ink: #e8eaed;
+  --color-muted: #9aa1ab;
+  --color-line: #2f343b;
+  --color-paper: #15181c;
+  --color-card: #1d2126;
+  --color-accent: #6fc2a8;
+  --color-accent-soft: #1f3530;
+  --color-danger: #e07070;
+}
+:root[data-accent="blue"]   { --color-accent: #2563a8; --color-accent-soft: #e1ebf7; }
+:root[data-accent="green"]  { --color-accent: #3f7d2e; --color-accent-soft: #e6f1df; }
+:root[data-accent="purple"] { --color-accent: #7048a8; --color-accent-soft: #ece3f6; }
+:root[data-accent="orange"] { --color-accent: #b8560f; --color-accent-soft: #f7e8da; }
+:root[data-accent="rose"]   { --color-accent: #b83b5e; --color-accent-soft: #f8e1e8; }
+:root[data-mode="dark"][data-accent="blue"]   { --color-accent: #7fb2ee; --color-accent-soft: #1b2c42; }
+:root[data-mode="dark"][data-accent="green"]  { --color-accent: #8fd078; --color-accent-soft: #223220; }
+:root[data-mode="dark"][data-accent="purple"] { --color-accent: #b99aeb; --color-accent-soft: #2d2340; }
+:root[data-mode="dark"][data-accent="orange"] { --color-accent: #f0a066; --color-accent-soft: #3b2a1c; }
+:root[data-mode="dark"][data-accent="rose"]   { --color-accent: #ee8aa6; --color-accent-soft: #3d2029; }
+
+html, body { background: var(--color-paper); color: var(--color-ink); }
+body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+
+.field:focus { border-color: var(--color-accent); }
+
+@utility field {
+  @apply w-full rounded-lg border border-line bg-card px-3 py-2 text-sm text-ink outline-none;
+}
+@utility label { @apply mb-1 block text-xs font-medium uppercase tracking-wide text-muted; }
+@utility btn { @apply rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-50; }
+@utility btn-primary { @apply btn bg-accent text-card; }
+@utility btn-ghost { @apply btn border border-line text-ink; }
+@utility btn-danger { @apply btn border border-danger text-danger; }
+
+/* Plaid Link (Accounts → Connect) injects these rules as an inline <style>, which
+   the CSP blocks. Without them its phone-sized iframe renders in the page flow,
+   cut off at the bottom. Same rules, from our own stylesheet. */
+html#plaid-link-temporary-id,
+html#plaid-link-temporary-id > body {
+  overflow: hidden !important;
+}
+body > .plaid-link-iframe {
+  display: flex !important;
+  position: fixed !important;
+  inset: 0 !important;
+  border: 0 !important;
+  overflow: auto !important;
+  height: 100% !important;
+  width: 100% !important;
+  z-index: 2147483647 !important;
+  background-color: rgba(17, 17, 18, 0.16) !important;
+}

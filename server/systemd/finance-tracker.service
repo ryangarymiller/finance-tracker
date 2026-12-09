@@ -1,0 +1,15 @@
+[Unit]
+Description=Finance Tracker web app and API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Change User and the paths to match where you installed the project.
+User=fintrack
+WorkingDirectory=/opt/finance-tracker/server
+ExecStart=/usr/bin/python3 -m fintrack serve --host 127.0.0.1 --port 8080
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
