@@ -109,6 +109,7 @@ create table public.txn (
   pending     boolean     not null default false,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
+  unique (owner, id),
   foreign key (owner, account_id) references public.account (owner, id) on delete cascade
 );
 create unique index txn_owner_import_hash_idx on public.txn (owner, import_hash) where import_hash is not null;
@@ -240,7 +241,114 @@ create policy "own holding" on public.holding
   for all using (auth.uid() = owner) with check (auth.uid() = owner);
 
 -- ---------------------------------------------------------------------------
+-- receipt / receipt_line: what a store receipt said, line by line.
+-- A receipt is the itemised side of a card charge (txn); txn_id links the two once the
+-- charge has posted (same amount, date within a day, similar merchant name). It is
+-- created by the server from a photo, a PDF or pasted text read by an AI model, or
+-- typed in by hand. The image itself is never stored.
+-- `payment` is a description like "Visa contactless", never a card number.
+-- ---------------------------------------------------------------------------
+create table public.receipt (
+  id         bigint      generated always as identity primary key,
+  owner      uuid        not null default auth.uid() references auth.users(id) on delete cascade,
+  store      text        not null check (length(btrim(store)) between 1 and 120),
+  ts         timestamptz not null,                      -- when the purchase happened
+  day        date        not null,                      -- the calendar date of ts, in the configured time zone
+  subtotal   numeric,
+  tax        numeric,
+  tip        numeric     check (tip is null or tip >= 0),
+  total      numeric     not null,
+  item_count integer,
+  currency   text        not null default 'USD' check (currency ~ '^[A-Z]{3}$'),
+  kind       text        check (kind is null or kind in
+    ('restaurant', 'delivery', 'grocery', 'rideshare', 'subscription', 'travel', 'retail', 'other')),
+  source     text        not null default 'manual' check (source in ('photo', 'text', 'manual', 'email')),
+  ext_id     text        check (ext_id is null or length(ext_id) <= 120),   -- 'email:<gmail message id>'
+  payment    text        check (payment is null or length(payment) <= 80),
+  notes      text        check (notes is null or length(notes) <= 1000),
+  txn_id     bigint,                                    -- the matching bank transaction, once linked
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (owner, id),
+  constraint receipt_txn_fk foreign key (owner, txn_id)
+    references public.txn (owner, id) on delete set null (txn_id)
+);
+create unique index receipt_txn_idx on public.receipt (txn_id) where txn_id is not null;
+create unique index receipt_owner_ext_idx on public.receipt (owner, ext_id) where ext_id is not null;
+create index receipt_owner_ts_idx on public.receipt (owner, ts desc);
+create index receipt_owner_day_idx on public.receipt (owner, day);
+create trigger receipt_set_updated_at before update on public.receipt
+  for each row execute function public.set_updated_at();
+alter table public.receipt enable row level security;
+create policy "own receipt" on public.receipt
+  for all using (auth.uid() = owner) with check (auth.uid() = owner);
+
+create table public.receipt_line (
+  id           bigint      generated always as identity primary key,
+  owner        uuid        not null default auth.uid() references auth.users(id) on delete cascade,
+  receipt_id   bigint      not null,
+  position     integer     not null default 0,
+  name         text        not null check (length(btrim(name)) between 1 and 200),   -- raw receipt text
+  display_name text        check (display_name is null or length(display_name) <= 200),
+  department   text,
+  qty          numeric     not null default 1 check (qty > 0),
+  unit         text,                                  -- lb, oz, ... (null = each)
+  unit_price   numeric,
+  price        numeric     not null,                  -- line total (negative = discount)
+  taxable      boolean     not null default false,
+  created_at   timestamptz not null default now(),
+  updated_at   timestamptz not null default now(),
+  foreign key (owner, receipt_id) references public.receipt (owner, id) on delete cascade
+);
+create index receipt_line_receipt_idx on public.receipt_line (owner, receipt_id, position);
+create trigger receipt_line_set_updated_at before update on public.receipt_line
+  for each row execute function public.set_updated_at();
+alter table public.receipt_line enable row level security;
+create policy "own receipt_line" on public.receipt_line
+  for all using (auth.uid() = owner) with check (auth.uid() = owner);
+
+-- ---------------------------------------------------------------------------
+-- email_scan: every Gmail message the optional receipt scanner has judged, so each mail
+-- is read by the model only once. It holds the message id, the sender's DOMAIN and the
+-- verdict, never a subject, snippet or body.
+-- ---------------------------------------------------------------------------
+create table public.email_scan (
+  id            bigint      generated always as identity primary key,
+  owner         uuid        not null default auth.uid() references auth.users(id) on delete cascade,
+  msg_id        text        not null check (length(msg_id) <= 80),
+  sender_domain text        check (sender_domain is null or length(sender_domain) <= 120),
+  verdict       text        not null check (verdict in ('receipt', 'not_receipt', 'duplicate', 'error')),
+  attempts      integer     not null default 1,
+  receipt_id    bigint,
+  scanned_at    timestamptz not null default now(),
+  unique (owner, msg_id),
+  foreign key (owner, receipt_id) references public.receipt (owner, id) on delete set null (receipt_id)
+);
+alter table public.email_scan enable row level security;
+create policy "own email_scan" on public.email_scan
+  for all using (auth.uid() = owner) with check (auth.uid() = owner);
+
+-- ---------------------------------------------------------------------------
+-- gmail_token: the Google refresh token for the optional receipt scanner (one mailbox),
+-- envelope-encrypted by the Python server with FINTRACK_MASTER_KEY like the Plaid tokens.
+-- ---------------------------------------------------------------------------
+create table public.gmail_token (
+  id                bigint      generated always as identity primary key,
+  owner             uuid        not null default auth.uid() references auth.users(id) on delete cascade,
+  refresh_token_enc bytea       not null,
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now(),
+  unique (owner)
+);
+create trigger gmail_token_set_updated_at before update on public.gmail_token
+  for each row execute function public.set_updated_at();
+alter table public.gmail_token enable row level security;
+create policy "own gmail_token" on public.gmail_token
+  for all using (auth.uid() = owner) with check (auth.uid() = owner);
+
+-- ---------------------------------------------------------------------------
 -- Defence in depth: signed-out (anon) requests get no table access at all.
 -- ---------------------------------------------------------------------------
 revoke all on public.plaid_item, public.account, public.txn, public.recurring, public.budget,
-              public.category_rule, public.balance_snapshot, public.holding from anon;
+              public.category_rule, public.balance_snapshot, public.holding, public.receipt,
+              public.receipt_line, public.email_scan, public.gmail_token from anon;

@@ -7,7 +7,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from fintrack import crypto, plaid_sync, server
+from fintrack import crypto, plaid_sync, receipt_reader, server
 
 KEY = bytes.fromhex(crypto.generate_master_key())
 
@@ -29,6 +29,21 @@ class FakePlaid:
 class FakeDb:
     def select(self, table, params):
         return []
+
+
+class RecDb:
+    def __init__(self):
+        self.rows = []
+
+    def select(self, table, params):
+        return []
+
+    def insert(self, table, row):
+        self.rows.append((table, row))
+        return {"id": len(self.rows), **row}
+
+    def delete(self, table, match):
+        return [{"id": 1}] if match.get("id") == "eq.1" else []
 
 
 class AuthTest(unittest.TestCase):
@@ -61,7 +76,10 @@ class HttpTest(unittest.TestCase):
         cls.plaid = FakePlaid()
         api = server.PlaidApi(FakeDb(), KEY, plaid_sync.Plaid("id", "secret", "sandbox"))
         api.plaid.post = cls.plaid.post
-        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.dist.name, FakeAuth(), api))
+        cls.rdb = RecDb()
+        cls.reader = receipt_reader.Reader(None, None, auto=False)
+        cls.rapi = server.ReceiptApi(cls.rdb, cls.reader)
+        cls.httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.make_handler(cls.dist.name, FakeAuth(), api, cls.rapi))
         cls.port = cls.httpd.server_address[1]
         threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
 
@@ -109,6 +127,51 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(self.req("POST", "/api/plaid/nope", {}, token="good")[0], 404)
         self.assertEqual(self.req("POST", "/api/plaid/link-token", {"item": 5}, token="good")[0], 404)
         self.assertEqual(self.req("POST", "/api/plaid/remove", {"item": "x"}, token="good")[0], 400)
+
+
+class ReceiptHttpTest(HttpTest):
+    GOOD = {"store": "Test Cafe", "day": "2020-01-02", "total": 4.5, "lines": [{"name": "Tea", "price": 4.5}]}
+
+    def test_all_receipt_routes_need_a_session(self):
+        for method, path in (("POST", "/api/receipts/read"), ("POST", "/api/receipts"), ("PUT", "/api/receipts/1"),
+                             ("DELETE", "/api/receipts/1")):
+            self.assertEqual(self.req(method, path, {}, token="bad")[0], 401, path)
+
+    def test_read_without_a_backend_is_a_clear_error_and_manual_save_still_works(self):
+        status, body, _ = self.req("POST", "/api/receipts/read", {"text": "x"}, token="good")
+        self.assertEqual(status, 503)
+        self.assertIn("isn't set up", json.loads(body)["error"])
+        status, body, _ = self.req("POST", "/api/receipts", self.GOOD, token="good")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["lines"], 1)
+
+    def test_read_returns_a_draft_and_saves_nothing(self):
+        class BE:
+            name, default_model = "fake", "m"
+
+            def complete(self, *a, **k):
+                return json.dumps({"is_receipt": True, "store": "Test Cafe", "date": "2020-01-02", "total": 4.5,
+                                   "lines": [{"name": "Tea", "price": 4.5}]})
+        self.reader.backend, self.reader.model = BE(), "m"
+        try:
+            before = len(self.rdb.rows)
+            status, body, _ = self.req("POST", "/api/receipts/read", {"text": "tea 4.50"}, token="good")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["draft"]["store"], "Test Cafe")
+            self.assertEqual(len(self.rdb.rows), before)
+        finally:
+            self.reader.backend = None
+
+    def test_invalid_save_and_delete(self):
+        self.assertEqual(self.req("POST", "/api/receipts", {"store": "x"}, token="good")[0], 400)
+        self.assertEqual(self.req("DELETE", "/api/receipts/1", token="good")[0], 200)
+        self.assertEqual(self.req("DELETE", "/api/receipts/9", token="good")[0], 404)
+        self.assertEqual(self.req("DELETE", "/api/receipts/abc", token="good")[0], 404)
+
+    def test_oversized_bodies_are_refused(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("POST", "/api/receipts", b"{}", {"Authorization": "Bearer good", "Content-Length": str(10 * 1024 * 1024)})
+        self.assertEqual(c.getresponse().status, 413)
 
 
 if __name__ == "__main__":

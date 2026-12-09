@@ -11,13 +11,15 @@ import MoneyBudgets from "./MoneyBudgets";
 import MoneyLoans from "./MoneyLoans";
 import MoneyBills from "./MoneyBills";
 import MoneyImport from "./MoneyImport";
+import MoneyReceipts from "./MoneyReceipts";
 import MoneyBanks, { termsText } from "./MoneyBanks";
 import { isOAuthReturn } from "./plaidLink";
+import { fetchReceiptLinks } from "./receiptData";
 
-const TABS = ["Overview", "Transactions", "Budgets", "Loans", "Bills & subs", "Accounts", "Import"] as const;
+const TABS = ["Overview", "Transactions", "Receipts", "Budgets", "Loans", "Bills & subs", "Accounts", "Import"] as const;
 type Tab = (typeof TABS)[number];
 // #/<tab> and #/<txn|account|merchant|category>/<x> (Transactions, filtered or focused).
-const SLUG: Record<Tab, string> = { Overview: "", Transactions: "transactions", Budgets: "budgets", Loans: "loans", "Bills & subs": "bills", Accounts: "accounts", Import: "import" };
+const SLUG: Record<Tab, string> = { Overview: "", Transactions: "transactions", Receipts: "receipts", Budgets: "budgets", Loans: "loans", "Bills & subs": "bills", Accounts: "accounts", Import: "import" };
 const tabHref = (t: Tab) => (SLUG[t] ? `#/${SLUG[t]}` : "#/");
 export type TxnFilter = { txn?: number; account?: number; merchant?: string; category?: string };
 
@@ -29,7 +31,9 @@ export default function Money() {
     : parts[0] === "account" && /^\d+$/.test(parts[1] ?? "") ? { account: Number(parts[1]) }
     : parts[0] === "merchant" && parts[1] ? { merchant: parts[1] }
     : parts[0] === "category" && parts[1] ? { category: parts[1] } : null;
-  const tab: Tab = filter ? "Transactions" : oauth ? "Accounts" : TABS.find((t) => SLUG[t] && SLUG[t] === parts[0]) ?? "Overview";
+  const receiptId = parts[0] === "receipt" && /^\d+$/.test(parts[1] ?? "") ? Number(parts[1]) : undefined;
+  const newReceipt = parts[0] === "receipts" && parts[1] === "new";
+  const tab: Tab = filter ? "Transactions" : receiptId != null ? "Receipts" : oauth ? "Accounts" : TABS.find((t) => SLUG[t] && SLUG[t] === parts[0]) ?? "Overview";
   const [accounts, setAccounts] = useState<Account[] | null>(null);
   const [recurring, setRecurring] = useState<Recurring[]>([]);
   const [err, setErr] = useState<string | null>(null);
@@ -53,6 +57,7 @@ export default function Money() {
       {err && <p role="alert" className="mb-3 text-sm text-danger">{err}</p>}
       {tab === "Overview" && <MoneyOverview accounts={accounts} recurring={recurring} refreshKey={tick} />}
       {tab === "Transactions" && <TxnEntry filter={filter} accounts={accounts} refreshKey={tick} />}
+      {tab === "Receipts" && <MoneyReceipts id={receiptId} isNew={newReceipt} />}
       {tab === "Budgets" && <MoneyBudgets refreshKey={tick} />}
       {tab === "Loans" && <MoneyLoans accounts={accounts} onChange={load} />}
       {tab === "Bills & subs" && <MoneyBills accounts={accounts} recurring={recurring} onChange={load} />}
@@ -176,6 +181,8 @@ function Transactions(props: { filter: TxnFilter | null; startMonth: string | nu
   const merchant = f?.merchant ?? "";
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [receiptOf, setReceiptOf] = useState<Map<number, number>>(new Map());
+  useEffect(() => { fetchReceiptLinks().then(setReceiptOf, () => setReceiptOf(new Map())); }, [props.refreshKey]);
 
   const load = useCallback(async () => {
     try {
@@ -233,7 +240,7 @@ function Transactions(props: { filter: TxnFilter | null; startMonth: string | nu
       <datalist id="txn-cats">{cats.map((c) => <option key={c} value={c} />)}</datalist>
       <ul className="divide-y divide-line rounded-2xl border border-line bg-card">
         {shown.map((t) => (
-          <TxnRow key={t.id} t={t} acctName={acctOf(t.account_id)?.name} focus={t.id === f?.txn}
+          <TxnRow key={t.id} t={t} receiptId={receiptOf.get(t.id)} acctName={acctOf(t.account_id)?.name} focus={t.id === f?.txn}
             onCategory={(c) => run(async () => { await setCategory(t.id, c); await load(); })}
             onApplyAll={(c) => run(async () => { const n = await setCategoryForMerchant(t.merchant!, c); setNote(`Set "${c}" on ${n} transaction${n === 1 ? "" : "s"} from ${t.merchant}.`); await load(); })}
             onDelete={() => { if (confirm("Delete this transaction?")) void run(async () => { await deleteTxn(t.id); await load(); }); }} />
@@ -243,7 +250,7 @@ function Transactions(props: { filter: TxnFilter | null; startMonth: string | nu
   );
 }
 
-function TxnRow(props: { t: Txn; acctName?: string; focus?: boolean; onCategory: (c: string | null) => void; onApplyAll: (c: string) => void; onDelete: () => void }) {
+function TxnRow(props: { t: Txn; receiptId?: number; acctName?: string; focus?: boolean; onCategory: (c: string | null) => void; onApplyAll: (c: string) => void; onDelete: () => void }) {
   const { t } = props;
   const [c, setC] = useState(t.category ?? "");
   useEffect(() => setC(t.category ?? ""), [t.category]);
@@ -263,6 +270,7 @@ function TxnRow(props: { t: Txn; acctName?: string; focus?: boolean; onCategory:
         {t.merchant && t.category && (
           <button className="shrink-0 text-xs text-accent" title={`Apply "${t.category}" to every ${t.merchant} transaction`} onClick={() => props.onApplyAll(t.category!)}>Apply to all {t.merchant.length > 14 ? t.merchant.slice(0, 13) + "…" : t.merchant}</button>
         )}
+        {props.receiptId != null && <a className="shrink-0 text-xs text-accent" href={`#/receipt/${props.receiptId}`}>Receipt</a>}
         <button className="ml-auto shrink-0 text-xs text-danger" aria-label="Delete transaction" onClick={props.onDelete}>Delete</button>
       </div>
     </li>

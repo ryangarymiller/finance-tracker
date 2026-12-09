@@ -1,0 +1,11 @@
+[Unit]
+Description=Finance Tracker receipt email scan (optional; needs FINTRACK_GMAIL_SCAN=1)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Change User and the paths to match where you installed the project.
+User=fintrack
+WorkingDirectory=/opt/finance-tracker/server
+ExecStart=/usr/bin/python3 -m fintrack receipts-scan

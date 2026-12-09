@@ -1,7 +1,11 @@
 """The Finance Tracker web server: serves the built web app and the /api/plaid/* actions.
 
-    POST /api/plaid/{link-token,exchange,sync,remove}   (Accounts -> Connect a bank)
-      Authorization: Bearer <the browser's Supabase access token>
+    POST   /api/plaid/{link-token,exchange,sync,remove}   (Accounts -> Connect a bank)
+    POST   /api/receipts/read     photo / PDF / pasted text -> a DRAFT receipt (nothing saved)
+    POST   /api/receipts          validate + save a receipt, link its bank charge
+    PUT    /api/receipts/<id>     replace a saved receipt (validated), re-link
+    DELETE /api/receipts/<id>
+      Authorization: Bearer <the browser's Supabase access token>  (all of the above)
 
     GET  /api/health   -> {"ok": true}
     GET  /plaid-oauth  -> the app (banks that log in on their own site send the user back here)
@@ -16,6 +20,10 @@ PLAID
 The browser only ever holds Link's short-lived link/public tokens. The exchange
 happens here; the access token is encrypted with the master key before it is
 stored and is never sent back.
+
+RECEIPTS
+Reading is optional (ANTHROPIC_API_KEY, or a logged-in `claude` CLI; see claude_backend.py). The
+upload is sent to Anthropic for reading, held in memory for that one request, and never stored. Nothing logs receipt content.
 
 Run:  python3 -m fintrack serve [--host 127.0.0.1] [--port 8080] [--dist ../web/dist]
 """
@@ -33,13 +41,14 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from . import crypto, plaid_sync
+from . import crypto, plaid_sync, receipt_reader, receipts
 from .config import Config, REPO_ROOT
 from .supa import Supabase, SupabaseError
 
 log = logging.getLogger("fintrack.web")
 
 MAX_BODY = 64 * 1024                 # Link tokens are tiny
+MAX_UPLOAD_BODY = 14 * 1024 * 1024   # a base64 receipt photo or PDF
 _SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
@@ -127,7 +136,47 @@ class PlaidApi:
         return 404, {"error": "not found"}
 
 
-def make_handler(dist: str, auth: Auth, plaid: PlaidApi):
+class ReceiptApi:
+    """The /api/receipts* actions. Reading needs ANTHROPIC_API_KEY; everything else does not."""
+
+    def __init__(self, db: Supabase, reader: receipt_reader.Reader | None = None) -> None:
+        self.db = db
+        self.reader = reader or receipt_reader.Reader()
+        self._busy = threading.Semaphore(2)      # a few reads at once, no more
+
+    def read(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        if not self.reader.configured:
+            return 503, {"error": receipt_reader.NotConfigured().message, "configured": False}
+        if not self._busy.acquire(blocking=False):
+            return 429, {"error": "Already reading receipts. Try again in a moment."}
+        try:
+            return 200, {"draft": self.reader.read(body)}
+        except receipt_reader.ReaderError as exc:
+            return exc.status, {"error": exc.message}
+        finally:
+            self._busy.release()
+
+    def save(self, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        try:
+            return 200, receipts.save_receipt(self.db, body)
+        except receipts.ReceiptError as exc:
+            return 400, {"error": str(exc)}
+
+    def update(self, receipt_id: int, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+        try:
+            return 200, receipts.update_receipt(self.db, receipt_id, body)
+        except receipts.ReceiptError as exc:
+            return 400, {"error": str(exc)}
+
+    def delete(self, receipt_id: int) -> tuple[int, dict[str, Any]]:
+        try:
+            receipts.delete_receipt(self.db, receipt_id)
+            return 200, {"ok": True}
+        except receipts.ReceiptError as exc:
+            return 404, {"error": str(exc)}
+
+
+def make_handler(dist: str, auth: Auth, plaid: PlaidApi, receipt_api: ReceiptApi | None = None):
     class Handler(http.server.SimpleHTTPRequestHandler):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, directory=dist, **kwargs)
@@ -168,11 +217,35 @@ def make_handler(dist: str, auth: Auth, plaid: PlaidApi):
         def do_POST(self) -> None:
             path = self.path.split("?")[0]
             if path.startswith("/api/plaid/"):
-                self._plaid(path[len("/api/plaid/"):])
-                return
-            self._json(404, {"error": "not found"})
+                self._api(MAX_BODY, "plaid " + path[len("/api/plaid/"):],
+                          lambda body: plaid.handle(path[len("/api/plaid/"):], body))
+            elif path == "/api/receipts/read" and receipt_api:
+                self._api(MAX_UPLOAD_BODY, "receipt read", receipt_api.read)
+            elif path == "/api/receipts" and receipt_api:
+                self._api(MAX_BODY * 4, "receipt save", receipt_api.save)
+            else:
+                self._json(404, {"error": "not found"})
 
-        def _plaid(self, action: str) -> None:
+        def _receipt_id(self) -> int | None:
+            tail = self.path.split("?")[0][len("/api/receipts/"):]
+            return int(tail) if self.path.startswith("/api/receipts/") and tail.isdigit() else None
+
+        def do_PUT(self) -> None:
+            rid = self._receipt_id()
+            if rid is None or not receipt_api:
+                self._json(404, {"error": "not found"})
+                return
+            self._api(MAX_BODY * 4, "receipt update", lambda body: receipt_api.update(rid, body))
+
+        def do_DELETE(self) -> None:
+            rid = self._receipt_id()
+            if rid is None or not receipt_api:
+                self._json(404, {"error": "not found"})
+                return
+            self._api(MAX_BODY, "receipt delete", lambda body: receipt_api.delete(rid))
+
+        def _api(self, max_body: int, what: str, run) -> None:
+            """Auth, read the JSON body (capped), run the action, map errors to a reply."""
             if not auth.authorised(self.headers.get("Authorization")):
                 self._json(401, {"error": "Sign in again."})
                 return
@@ -180,24 +253,24 @@ def make_handler(dist: str, auth: Auth, plaid: PlaidApi):
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 length = -1
-            if length < 0 or length > MAX_BODY:
+            if length < 0 or length > max_body:
                 self._json(413, {"error": "Request too large."})
                 return
             try:
                 body = json.loads(self.rfile.read(length) or b"{}") if length else {}
                 if not isinstance(body, dict):
                     raise ValueError
-                status, payload = plaid.handle(action, body)
+                status, payload = run(body)
             except (ValueError, TypeError, KeyError):
                 status, payload = 400, {"error": "Bad request."}
             except plaid_sync.PlaidError as exc:
-                log.warning("plaid %s: %s", action, exc)
+                log.warning("%s: %s", what, exc)
                 status, payload = 502, {"error": f"Plaid said: {exc}"}
             except SupabaseError as exc:
-                log.warning("plaid %s: database error %s", action, str(exc)[:200])
+                log.warning("%s: database error %s", what, str(exc)[:200])
                 status, payload = 502, {"error": "Couldn't save to the database. Try again."}
             except crypto.CryptoError as exc:
-                log.warning("plaid %s: %s", action, exc)
+                log.warning("%s: %s", what, exc)
                 status, payload = 500, {"error": "Couldn't decrypt the stored bank token (wrong FINTRACK_MASTER_KEY?)."}
             self._json(status, payload)
 
@@ -223,7 +296,12 @@ def main(argv: list[str] | None = None) -> int:
     if api.plaid is None:
         log.warning("PLAID_CLIENT_ID / PLAID_SECRET not set: bank connect is off (manual accounts and CSV import still work)")
     auth = Auth(cfg.supabase_url, cfg.supabase_anon_key, cfg.email)
-    server = http.server.ThreadingHTTPServer((args.host, args.port), make_handler(args.dist, auth, api))
+    receipt_api = ReceiptApi(db)
+    if not receipt_api.reader.configured:
+        log.info("no Claude backend (ANTHROPIC_API_KEY or the claude CLI): reading receipts is off (adding them by hand still works)")
+    else:
+        log.info("reading receipts with the %s backend", receipt_api.reader.backend.name)
+    server = http.server.ThreadingHTTPServer((args.host, args.port), make_handler(args.dist, auth, api, receipt_api))
     log.info("serving %s and /api/plaid on http://%s:%s", args.dist, args.host, args.port)
     try:
         server.serve_forever()

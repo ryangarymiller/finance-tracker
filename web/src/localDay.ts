@@ -15,3 +15,12 @@ export function today(at: Date = new Date()): string {
 export function dayLabel(day: string, opts: Intl.DateTimeFormatOptions = { weekday: "short", month: "short", day: "numeric" }): string {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { ...opts, timeZone: "UTC" });
 }
+
+/** "21:30" (24-hour, for <input type="time">) of an instant, in the configured zone. */
+export function clockHHMM(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString("en-GB", { timeZone: CONFIGURED_ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  } catch {
+    return new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  }
+}

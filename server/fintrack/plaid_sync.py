@@ -427,6 +427,11 @@ def sync_all(db: Supabase, plaid: Plaid, key: bytes, item_row_id: int | None = N
         out = []
         for item in db.select("plaid_item", params):
             out.append({"id": item["id"], "institution": item["institution_name"], **sync_item(db, plaid, key, item)})
+        try:                             # receipts saved before their charge posted
+            from .receipts import link_pending
+            link_pending(db)
+        except Exception:                # noqa: BLE001 - never fail the bank sync over it
+            log.exception("receipt link failed")
         if item_row_id is None:
             try:
                 from .balance_history import snapshot_manual
