@@ -127,16 +127,16 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(plaid.calls[1][1]["cursor"], "c8")
 
     def test_payee_codes_stripped_and_rules_applied(self):
-        self.assertEqual(plaid_sync.clean_payee("EXAMPLE BANK EXT TRNSFR 2610"), "EXAMPLE BANK EXT TRNSFR")
-        self.assertEqual(plaid_sync.clean_payee("CARD AUTOPAY PAYMENT 260924"), "CARD AUTOPAY PAYMENT")
-        self.assertEqual(plaid_sync.clean_payee("EXAMPLE BANK EXT TRNSFR 261014~ Tran:"), "EXAMPLE BANK EXT TRNSFR")
+        self.assertEqual(plaid_sync.clean_payee("EXAMPLE BANK EXT TRNSFR 2502"), "EXAMPLE BANK EXT TRNSFR")
+        self.assertEqual(plaid_sync.clean_payee("CARD AUTOPAY PAYMENT 250115"), "CARD AUTOPAY PAYMENT")
+        self.assertEqual(plaid_sync.clean_payee("EXAMPLE BANK EXT TRNSFR 250214~ Tran:"), "EXAMPLE BANK EXT TRNSFR")
         self.assertEqual(plaid_sync.clean_payee("Highway 9 Diner"), "Highway 9 Diner")
         self.assertEqual(plaid_sync.clean_payee("7-Eleven"), "7-Eleven")
         self.assertEqual(plaid_sync.clean_payee('Sam J "Trip 2019"'), 'Sam J "Trip 2019"')
         db = FakeDb()
         db.rules = [{"match": "example bank ext trnsfr", "merchant": "Auto loan", "category": "Car"}]
-        t = txn("p1", 415.71, cat="TRANSFER_OUT")
-        t.update(name="EXAMPLE BANK EXT TRNSFR 2611", merchant_name=None)
+        t = txn("p1", 300.00, cat="TRANSFER_OUT")
+        t.update(name="EXAMPLE BANK EXT TRNSFR 2503", merchant_name=None)
         plaid_sync.sync_item(db, FakePlaid(pages=[{"added": [t], "modified": [], "removed": [], "next_cursor": "c", "has_more": False}]),
                              KEY, item(products=("transactions",)))
         self.assertEqual((db.txns["plaid:p1"]["merchant"], db.txns["plaid:p1"]["category"]), ("Auto loan", "Car"))
@@ -147,7 +147,7 @@ class SyncTest(unittest.TestCase):
         v = txn("v1", 12, acct="A1", cat="TRANSFER_OUT")
         v.update(name='Alex B "pizza 🍕"', merchant_name=None)
         p = txn("p2", -2000, cat="INCOME")
-        p.update(name="ACME PAYROLL 261015", merchant_name=None)
+        p.update(name="ACME PAYROLL 250301", merchant_name=None)
         plaid_sync.sync_item(db, FakePlaid(pages=[{"added": [v, p], "modified": [], "removed": [], "next_cursor": "c",
                                                    "has_more": False}]), KEY, item(products=("transactions",)))
         row = db.txns["plaid:v1"]

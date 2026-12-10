@@ -19,7 +19,7 @@ class VenmoTest(unittest.TestCase):
         self.assertEqual(mc.with_note("x", "  "), "x")
 
     def test_category_from_note(self):
-        cases = {"🍕": "Dining and drinks", "beers + chips": "Dining and drinks", "Car 🚗 Insurance": "Car",
+        cases = {"🍕": "Dining and drinks", "beers + chips": "Dining and drinks", "🚗 insurance split": "Car",
                  "insurance": "Car", "October rent": "Housing and utilities", "water gas electric": "Housing and utilities",
                  "hotel": "Travel", "groceries": "Groceries", "parking": "Transportation",
                  "movie": "Entertainment and events", "happy birthday ❤️": mc.PERSONAL_VENMO,
